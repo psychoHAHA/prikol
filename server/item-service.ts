@@ -8,13 +8,16 @@ export async function fetchItems(heroId: number, position: string) {
   if (cached && Date.now() - cached.time < ttl) return cached.data
   if (!/^POSITION_[1-5]$/.test(position))
     throw new AppError(400, "Неизвестная позиция", "client")
-  const data = await query(
-    "query HeroItems($heroId: Short!, $position: MatchPlayerPositionType!) { heroStats { itemFullPurchase(heroId: $heroId, positionIds: [$position], matchLimit: 1000) { itemId instance matchCount winCount } } constants { items { id displayName } } }",
-    { heroId, position },
-  )
+  const [data, catalog] = await Promise.all([
+    query(
+      "query HeroItems($heroId: Short!, $position: MatchPlayerPositionType!) { heroStats { itemFullPurchase(heroId: $heroId, positionIds: [$position], matchLimit: 1000) { itemId instance matchCount winCount } } }",
+      { heroId, position },
+    ),
+    query("{ constants { items { id displayName } } }"),
+  ])
   const rows = data.heroStats?.itemFullPurchase || []
   const names = new Map(
-    (data.constants?.items || []).map((item) => [item.id, item.displayName]),
+    (catalog.constants?.items || []).map((item) => [item.id, item.displayName]),
   )
   const totals = new Map<
     number,

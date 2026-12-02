@@ -1,4 +1,10 @@
 import { AppError } from "./errors.js"
+import { ttl } from "./cache.js"
+
+// Share upstream work across routes, including matches reused by different guides.
+const responses = new Map<string, { data: StratzData; expiresAt: number }>()
+const pending = new Map<string, Promise<StratzData>>()
+const maxResponses = 512
 interface StratzData {
   constants?: {
     heroes?: { id: number; displayName: string }[]
@@ -47,6 +53,35 @@ export async function query(
 ): Promise<StratzData> {
   const token = process.env.STRATZ_TOKEN
   if (!token) throw new AppError(500, "STRATZ_TOKEN не настроен", "internal")
+  const key = JSON.stringify([token, query, Object.entries(variables).sort(([a], [b]) => a.localeCompare(b))])
+  const cached = responses.get(key)
+  if (cached && cached.expiresAt > Date.now()) return cached.data
+  responses.delete(key)
+  const existing = pending.get(key)
+  if (existing) return existing
+
+  const request = requestData(query, variables, token).then((data) => {
+    for (const [entryKey, entry] of responses) {
+      if (entry.expiresAt <= Date.now()) responses.delete(entryKey)
+    }
+    if (responses.size >= maxResponses) responses.delete(responses.keys().next().value!)
+    responses.set(key, { data, expiresAt: Date.now() + ttl })
+    return data
+  })
+  pending.set(key, request)
+  try {
+    return await request
+  } finally {
+    // Failed requests must be retryable immediately.
+    pending.delete(key)
+  }
+}
+
+async function requestData(
+  query: string,
+  variables: Record<string, unknown>,
+  token: string,
+): Promise<StratzData> {
   let response
   try {
     response = await fetch("https://api.stratz.com/graphql", {

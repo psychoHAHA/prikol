@@ -91,7 +91,16 @@ export function DraftPage() {
     setResults(null)
     setScreen("results")
     try {
-      const positionData = await getPositions(controller.signal)
+      const [positionData, responses] = await Promise.all([
+        getPositions(controller.signal),
+        Promise.all(
+          enemies.map((name) => {
+            const hero = data.heroes.find((item) => item.name === name)
+            if (!hero) throw new Error(`Герой ${name} не найден`)
+            return getHeroMatchups(hero.id, controller.signal)
+          }),
+        ),
+      ])
       // STRATZ may serialize enum values differently between API versions.
       // Normalize them once before applying the selected-role filter.
       const positionRows = positionData.positions.map((row) => ({
@@ -99,17 +108,6 @@ export function DraftPage() {
         position: String(row.position).toUpperCase() as Position,
         matchCount: Number(row.matchCount) || 0,
       }))
-      const responses = await Promise.all(
-        enemies.map((name) => {
-          const hero = data.heroes.find((item) => item.name === name)
-
-          if (!hero) {
-            throw new Error(`Герой ${name} не найден`)
-          }
-
-          return getHeroMatchups(hero.id, controller.signal)
-        }),
-      )
       if (controller.signal.aborted || searchController.current !== controller)
         return
       setPositionWeek(positionData.weekStart)
@@ -159,6 +157,7 @@ export function DraftPage() {
     } catch (error) {
       if (isAbortError(error) || controller.signal.aborted) return
 
+      controller.abort()
       setError(error instanceof Error ? error.message : "Неизвестная ошибка")
     } finally {
       if (searchController.current === controller) {
